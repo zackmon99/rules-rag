@@ -1,0 +1,27 @@
+[project]
+name = "rules-rag"
+version = "0.1.0"
+description = "Ask combat rules questions about the RPG rulebook PDFs you own, using a local Ollama model or Claude."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=2.25,<3",
+    "numpy>=1.26",
+    "ollama>=0.6",
+    "pydantic>=2",
+    "pymupdf>=1.24",
+    "streamlit>=1.40",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "reportlab>=4"]
+
+[project.scripts]
+rules = "rules_rag.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["rules_rag"]
