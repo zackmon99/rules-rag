@@ -47,7 +47,8 @@ The game is {game}. The books are:
 Break the player's question into the separate rules needed to settle it: each \
 condition, action, spell, weapon property, feat, monster and general combat rule \
 involved. Include the state each creature ends up in, such as what it can't see, reach \
-or do, and the rule for acting on a creature in that state. Use this game's own terms, \
+or do, and the rule for acting on a creature in that state. If it matters who can \
+perceive whom, include the rules for every sense they have, not only sight. Use this game's own terms, \
 and leave out the game's name. Give at most 8 names and at most 6 searches. If the question continues the conversation, rewrite it so \
 it stands on its own; otherwise repeat it unchanged."""
 
@@ -63,6 +64,11 @@ which one and what it would change.
 between them, and what each can see or reach.
 - Similar rules have different effects. When a passage gives a creature a named \
 condition, use the passage that defines that condition, not one for a similar name.
+- When a rule allows two outcomes, such as one condition or another, look for the \
+passage that decides between them. Say which one normally applies in this situation \
+and rule on that. Then say what would make it the other.
+- When one creature can't see another, check what its other senses tell it, and do this \
+for both sides. Then apply every effect of the conditions each side ends up with.
 - Check that a rule covers what is being done. A rule about casting spells does not \
 limit weapon attacks. When one passage says how to attempt something, such as with a \
 check, don't rule it impossible because of another.
@@ -115,6 +121,7 @@ class Answer:
     notes: list[str] = field(default_factory=list)
     seconds: float = 0
     timing: str = ""
+    asked: str = ""  # the player's own words, when question is a restatement
 
     @property
     def cited(self) -> list[int]:
@@ -156,6 +163,8 @@ class Engine:
     ) -> Answer:
         """Find the passages. Follow with write() to get the ruling."""
         started = time.monotonic()
+        if self.model.spent is not None:
+            self.model.spent = 0.0
         books = [b for b in self.library.books(game) if book_ids is None or b.id in book_ids]
         if not books:
             raise ValueError(f"No books to search for {game}. Add one first.")
@@ -168,7 +177,9 @@ class Engine:
             [*_past(history), {"role": "user", "content": question}],
             Lookups,
         )
-        standalone = (plan and plan.question.strip()) or question
+        # Only a follow-up needs restating. A restatement can lose a detail, such
+        # as who is standing where.
+        standalone = (history and plan and plan.question.strip()) or question
         if plan is None:
             finder.notes.append(
                 "The model couldn't break the question down, so the search used your wording only."
@@ -183,7 +194,7 @@ class Engine:
         budget = self.model.context_chars
         extra = budget // 4 if self.model.second_look else 0
         found = finder.find(names, searches, budget - extra)
-        answer = Answer(standalone, found, notes=finder.notes)
+        answer = Answer(standalone, found, asked=question, notes=finder.notes)
 
         if self.model.second_look and found:
             status("Checking for missing rules")
@@ -224,6 +235,8 @@ class Engine:
         )
         if self.model.timing:
             answer.timing += f" {self.model.timing}."
+        if self.model.spent:
+            answer.timing += f" About ${self.model.spent:.3f} of Claude usage."
 
 
 class Finder:
@@ -252,6 +265,7 @@ class Finder:
 
         # Take turns between the lookups, so that every rule in the question
         # gets its best passage before any rule gets its second.
+        total = budget
         budget, for_terms = budget * 7 // 10, budget * 3 // 10
         # Later passages are weaker matches, and they distract a small model.
         most = max(14, budget // 1000)
@@ -275,7 +289,36 @@ class Finder:
                         seen.add(other.id)
                         chosen.append(other)
                         used += len(other.text)
-        return chosen + self._definitions(chosen, seen, for_terms + budget - used)
+        chosen += self._definitions(chosen, seen, for_terms + budget - used)
+        if total >= 30_000:  # more text distracts a small model, and slows it down
+            chosen += self._sections(chosen, seen, total - sum(len(h.text) for h in chosen))
+        return chosen
+
+    def _sections(self, chosen: list[Hit], seen: set[int], budget: int) -> list[Hit]:
+        """Complete the sections that most of the passages came from.
+
+        A section's rules lean on each other without saying so. One says what a
+        hidden creature is, and the next that you hear where it is.
+        """
+        counts: dict[tuple[int, str], int] = {}
+        for hit in chosen:
+            parts = hit.path.split(" > ")
+            for depth in range(2, len(parts) + 1):
+                key = (hit.book_id, " > ".join(parts[:depth]))
+                counts[key] = counts.get(key, 0) + 1
+        out: list[Hit] = []
+        for (book_id, path), count in sorted(counts.items(), key=lambda c: -c[1]):
+            if count < 3:
+                break
+            section = self.library.hits(self.library.section(book_id, path))
+            if sum(len(h.text) for h in section) > 15_000:
+                continue  # a whole chapter, not one subject
+            for hit in section:
+                if hit.id not in seen and len(hit.text) <= budget:
+                    seen.add(hit.id)
+                    budget -= len(hit.text)
+                    out.append(hit)
+        return out
 
     def _definitions(self, chosen: list[Hit], seen: set[int], budget: int) -> list[Hit]:
         """Define the terms the passages rely on.
@@ -391,4 +434,6 @@ def _ask(answer: Answer) -> str:
         f' section="{h.path}">\n{_label_traits(h.text)}\n</passage>'
         for i, h in enumerate(answer.sources, 1)
     )
-    return f"{passages}\n\nQuestion: {answer.question}"
+    asked = answer.asked or answer.question
+    restated = "" if asked == answer.question else f"\n(In other words: {answer.question})"
+    return f"{passages}\n\nQuestion: {asked}{restated}"

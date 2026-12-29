@@ -9,6 +9,7 @@ from rules_rag.config import Settings
 from rules_rag.engine import Answer, Engine, Finder, Lookups, MissingRules, Turn
 from rules_rag.library import Library, normalize
 from rules_rag.models import ClaudeChat, Embedder, ModelError, chat_model
+from rules_rag.pdf import Book, Passage
 
 
 @pytest.fixture
@@ -25,6 +26,7 @@ class FakeModel:
     second_look = False
     thinks = False
     timing = None
+    spent = None
 
     def __init__(self, plan=None, missing=None):
         self.replies = {Lookups: plan, MissingRules: missing}
@@ -48,6 +50,19 @@ def test_one_question_draws_on_several_books(library):
         h.book for h in answer.sources
     }
     assert answer.cited == [1] and answer.problems() == []
+
+
+def test_the_player_is_answered_in_their_own_words(library):
+    plan = Lookups(question="Can a toppled creature stand?", names=["Toppled"], searches=[])
+    model = FakeModel(plan)
+    engine = Engine(library, model, None)
+    list(engine.write(engine.prepare("I'm not toppled. Can I stand?", "Emberfall"), "Emberfall"))
+    assert model.asked[-1]["content"].endswith("Question: I'm not toppled. Can I stand?")
+    past = [Turn("What is toppled?", "On the ground.")]
+    answer = engine.prepare("Can it stand?", "Emberfall", history=past)
+    list(engine.write(answer, "Emberfall", past))
+    asked = model.asked[-1]["content"]
+    assert "Question: Can it stand?" in asked and "Can a toppled creature stand?" in asked
 
 
 def test_books_out_of_play_are_not_used(library):
@@ -159,7 +174,7 @@ def claude_server(monkeypatch):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["content-length"])))
             seen.append((dict(self.headers), body))
-            usage = {"input_tokens": 1, "output_tokens": 1}
+            usage = {"input_tokens": 20_000, "output_tokens": 1000}
             message = {"id": "m", "type": "message", "role": "assistant", "model": body["model"],
                        "content": [], "stop_reason": None, "stop_sequence": None, "usage": usage}
             if Handler.status != 200:
@@ -195,13 +210,16 @@ def claude_server(monkeypatch):
 
 def test_claude_requests(library, claude_server):
     handler, seen = claude_server
-    model = ClaudeChat(Settings(provider="claude", second_look="off"))
+    model = ClaudeChat(Settings(provider="claude", second_look="off", claude_model="claude-opus-5-6"))
     engine = Engine(library, model, None)
     answer = engine.prepare("Can I stand?", "Emberfall")
     assert "".join(engine.write(answer, "Emberfall")) == "Stay down [1]."
     plan, ruling = seen[0][1], seen[1][1]
     assert plan["output_config"]["format"]["type"] == "json_schema"
     assert ruling["fallbacks"] == "default" and "temperature" not in ruling
+    # Planning goes to the cheap model: $0.0025 for it, and $0.10 for the ruling.
+    assert (plan["model"], ruling["model"]) == ("claude-haiku-5-5", "claude-opus-5-6")
+    assert "About $0.103 of Claude usage" in answer.timing
     assert "toppled creature is on the ground" in ruling["messages"][-1]["content"]
 
     handler.stop = "refusal"
@@ -210,6 +228,17 @@ def test_claude_requests(library, claude_server):
     handler.status = 401
     with pytest.raises(ModelError, match="ANTHROPIC_API_KEY"):
         list(model.stream("s", [{"role": "user", "content": "q"}]))
+
+
+def test_haiku_is_asked_without_a_fallback(library, claude_server):
+    _, seen = claude_server
+    engine = Engine(library, ClaudeChat(Settings(provider="claude")), None)
+    for _ in range(2):  # the cost is for one question, not the whole chat
+        answer = engine.prepare("Can I stand?", "Emberfall")
+        list(engine.write(answer, "Emberfall"))
+        assert "About $0.007 of Claude usage" in answer.timing or "$0.008" in answer.timing
+    ruling = seen[-1][1]
+    assert ruling["model"] == "claude-haiku-5-5" and "fallbacks" not in ruling
 
 
 def test_action_marks_and_ranks_are_not_part_of_a_name():
@@ -346,3 +375,19 @@ def test_settings_from_an_older_version_still_load():
 
     (home() / "settings.json").write_text('{"ollama_think": "auto", "gone": 1}')
     assert Settings.load().ollama_think == "off"
+
+
+def test_a_section_most_passages_came_from_is_completed(library):
+    """The rule that settles a question may share no words with it."""
+    texts = {"Dark": "You can't see in gloom.", "Hidden": "A gloom target is hidden.",
+             "Aim": "Aim at gloom with a check.", "Hearing": "Noise gives away its square."}
+    passages = [
+        Passage(t, f"Book > SENSING > {t}", [t], text, 0, 0) for t, text in texts.items()
+    ]
+    library._store(library.books()[0].id, Book(passages, 1, 0, 0))
+    finder = Finder(library, None, [b.id for b in library.books()])
+    small = finder.find(["Dark", "Hidden", "Aim"], ["gloom"], 16_000)
+    large = finder.find(["Dark", "Hidden", "Aim"], ["gloom"], 60_000)
+    assert "Hearing" not in [h.title for h in small]
+    assert "Hearing" in [h.title for h in large]
+    assert len({h.id for h in large}) == len(large)
