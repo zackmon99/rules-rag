@@ -156,6 +156,8 @@ class Engine:
     ) -> Answer:
         """Find the passages. Follow with write() to get the ruling."""
         started = time.monotonic()
+        if self.model.spent is not None:
+            self.model.spent = 0.0
         books = [b for b in self.library.books(game) if book_ids is None or b.id in book_ids]
         if not books:
             raise ValueError(f"No books to search for {game}. Add one first.")
@@ -224,6 +226,8 @@ class Engine:
         )
         if self.model.timing:
             answer.timing += f" {self.model.timing}."
+        if self.model.spent:
+            answer.timing += f" About ${self.model.spent:.3f} of Claude usage."
 
 
 class Finder:

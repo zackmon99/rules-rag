@@ -80,7 +80,10 @@ rules search "opportunity attack"        # see what the search finds, without a 
 | `ollama_think` | How long a reasoning model may think first: `off`, `short` or `on` (no limit, can take many minutes) |
 | `ollama_think_tokens` | Where `short` stops it. Raise it for better rulings, lower it for speed |
 | `embed_model` | Run `rules index` after changing it |
-| `claude_model`, `claude_effort` | Defaults: `claude-opus-5-6`, `medium` |
+| `claude_model` | Writes the ruling. `claude-haiku-5-5` (default) is the cheapest, then `claude-sonnet-5-6`, then `claude-opus-5-6`, the strongest |
+| `claude_helper_model` | Plans the lookups and checks for missing rules. Default: `claude-haiku-5-5` |
+| `claude_passages` | How much rulebook text to send Claude, in characters. Lower costs less |
+| `claude_effort` | How much Claude thinks, `low` to `max`. Default: `medium` |
 
 ## Good to know
 
@@ -94,8 +97,10 @@ rules search "opportunity attack"        # see what the search finds, without a 
   `ollama_think_tokens` or set `ollama_think` to `off`.
 - **Scans need OCR first**, for example `ocrmypdf input.pdf output.pdf`.
 - **Privacy.** With Ollama nothing leaves your computer. With Claude, the question and the
-  matching passages go to Anthropic. The default Claude model requires 30-day data
-  retention, so an account set to zero retention needs another `claude_model`.
+  matching passages go to Anthropic. `claude-opus-5-6` requires 30-day data
+  retention, so an account set to zero retention needs another model.
+- **Cost.** Claude is billed per question, and each answer shows about what it cost. Most of
+  it is the rulebook text Claude reads, so the model you pick matters most.
 - **Your library** is in `~/.rules-rag`, including a copy of each PDF. Set
   `RULES_RAG_HOME` to move it.
 - **License.** PDFs are read with PyMuPDF, which is AGPL. That is fine for your own use,

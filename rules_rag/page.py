@@ -11,7 +11,7 @@ import streamlit as st
 from rules_rag.config import Settings
 from rules_rag.engine import Answer, Engine, Turn
 from rules_rag.library import Library, title_from_file
-from rules_rag.models import Embedder, ModelError, chat_model, chat_models
+from rules_rag.models import CLAUDE_PRICES, Embedder, ModelError, chat_model, chat_models
 from rules_rag.pdf import PdfError
 
 NEW_GAME = "Add a new game"
@@ -141,7 +141,12 @@ with st.sidebar:
         except ModelError as exc:
             st.error(str(exc))
     else:
-        settings.claude_model = st.text_input("Claude model", settings.claude_model)
+        options = list(dict.fromkeys([*CLAUDE_PRICES, settings.claude_model]))
+        settings.claude_model = st.selectbox(
+            "Claude model", options, index=options.index(settings.claude_model),
+            help="Haiku is by far the cheapest and Opus the strongest."
+            " Each answer shows about what it cost.",
+        )
         st.caption("The matching rulebook passages are sent to Anthropic with each question.")
     if before != settings:
         settings.save()

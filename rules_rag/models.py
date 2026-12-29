@@ -42,6 +42,15 @@ def ignore(message: str) -> None:
     pass
 
 
+# Dollars per million tokens, read and written, as of December 2026. For an
+# estimate only: the Console has the real bill.
+CLAUDE_PRICES = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-6": (2.00, 10.00),
+    "claude-opus-5-6": (4.00, 20.00),
+}
+
+
 class ModelError(Exception):
     """The model can't answer, with a message meant for the person."""
 
@@ -52,6 +61,7 @@ class ChatModel(Protocol):
     second_look: bool
     thinks: bool  # whether it reasons before it writes
     timing: Timing | None  # of the latest streamed reply
+    spent: float | None  # dollars since it was last set to 0, None if free or unknown
 
     def structured(self, system: str, messages: Messages, schema: type[T]) -> T | None:
         """Fill in the schema, or return None if the model could not."""
@@ -76,6 +86,8 @@ OLLAMA_ERRORS = (ollama.ResponseError, ConnectionError, OSError)
 
 
 class OllamaChat:
+    spent = None
+
     def __init__(self, settings: Settings):
         self.host = settings.ollama_host
         self.client = ollama.Client(host=self.host)
@@ -265,17 +277,26 @@ def _claude_error(exc: Exception, model: str) -> ModelError:
 class ClaudeChat:
     def __init__(self, settings: Settings):
         self.name = settings.claude_model
+        self.helper = settings.claude_helper_model
+        self.spent = 0.0
         self.effort = settings.claude_effort
         self.thinks = True
         self.timing = None
-        self.context_chars = 60_000
+        self.context_chars = max(6000, settings.claude_passages)
         self.second_look = settings.second_look != "off"
         self.client = anthropic.Anthropic()
+
+    def _bill(self, model: str, usage) -> None:
+        if model not in CLAUDE_PRICES:
+            self.spent = None
+        if self.spent is not None:
+            read, wrote = CLAUDE_PRICES[model]
+            self.spent += (usage.input_tokens * read + usage.output_tokens * wrote) / 1e6
 
     def structured(self, system, messages, schema):
         try:
             reply = self.client.messages.parse(
-                model=self.name,
+                model=self.helper,
                 max_tokens=8000,
                 system=system,
                 messages=messages,
@@ -285,10 +306,16 @@ class ClaudeChat:
         except ValidationError:
             return None
         except (anthropic.AnthropicError, TypeError) as exc:
-            raise _claude_error(exc, self.name) from exc
+            raise _claude_error(exc, self.helper) from exc
+        self._bill(self.helper, reply.usage)
         return reply.parsed_output if reply.stop_reason == "end_turn" else None
 
     def stream(self, system, messages, status=ignore):
+        # If a safety check wrongly declines a question about combat, let the API
+        # retry it on another Claude model. Haiku has no such retry.
+        retry = {} if "haiku" in self.name else {
+            "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default",
+        }
         try:
             with self.client.beta.messages.stream(
                 model=self.name,
@@ -296,17 +323,17 @@ class ClaudeChat:
                 system=system,
                 messages=messages,
                 output_config={"effort": self.effort},
-                # If a safety check wrongly declines a question about combat,
-                # let the API retry it on another Claude model.
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
+                **retry,
             ) as stream:
                 yield from stream.text_stream
                 final = stream.get_final_message()
         except (anthropic.AnthropicError, TypeError) as exc:
             raise _claude_error(exc, self.name) from exc
+        self._bill(self.name, final.usage)
         if final.stop_reason == "refusal":
-            raise ModelError("Claude declined to answer this question. Try rewording it.")
+            raise ModelError(
+                "Claude declined to answer this question. Try rewording it, or another Claude model."
+            )
         if final.stop_reason == "max_tokens":
             yield "\n\n*(The answer was cut off at the length limit.)*"
 

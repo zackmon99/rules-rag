@@ -20,7 +20,7 @@ def test_asking_a_question(pdfs, monkeypatch):
     library.add_book(pdfs["players"], "Emberfall")
 
     class Fake:
-        name, context_chars, second_look, thinks, timing = "fake", 20_000, False, False, None
+        name, context_chars, second_look, thinks, timing, spent = "fake", 20_000, False, False, None, None
 
         def structured(self, system, messages, schema):
             return Lookups(question=messages[-1]["content"], names=["Toppled"], searches=[])

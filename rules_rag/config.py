@@ -37,7 +37,11 @@ class Settings:
     ollama_think: str = "off"
     ollama_think_tokens: int = 1500  # the limit for "short"
     embed_model: str = "embeddinggemma"  # served by Ollama, used with either provider
-    claude_model: str = "claude-opus-5-6"
+    claude_model: str = "claude-haiku-5-5"  # writes the ruling
+    # Plans the lookups and checks for missing rules. Those steps read as much
+    # text as the ruling does, so an expensive model here doubles the cost.
+    claude_helper_model: str = "claude-haiku-5-5"
+    claude_passages: int = 60_000  # like ollama_passages; Claude is billed for all of it
     claude_effort: str = "medium"
     # "auto" double-checks for missing rules with Claude but not with local
     # models, where the extra pass is slow. "on" and "off" force it.
