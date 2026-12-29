@@ -245,6 +245,15 @@ class Library:
         )
         return [r[0] for r in rows]
 
+    def section(self, book_id: int, path: str) -> list[int]:
+        """Every passage under a heading, in the book's order."""
+        rows = self.db.execute(
+            "SELECT id FROM passages WHERE book_id = ?"
+            " AND (path = ? OR substr(path, 1, ?) = ?) ORDER BY id",
+            (book_id, path, len(path) + 3, f"{path} > "),
+        )
+        return [r[0] for r in rows]
+
     def defined_terms(self, book_ids: list[int]) -> dict[str, list[int]]:
         """Short entries from the books' own glossaries and lists of conditions."""
         rows = self.db.execute(

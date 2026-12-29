@@ -256,6 +256,7 @@ class Finder:
 
         # Take turns between the lookups, so that every rule in the question
         # gets its best passage before any rule gets its second.
+        total = budget
         budget, for_terms = budget * 7 // 10, budget * 3 // 10
         # Later passages are weaker matches, and they distract a small model.
         most = max(14, budget // 1000)
@@ -279,7 +280,36 @@ class Finder:
                         seen.add(other.id)
                         chosen.append(other)
                         used += len(other.text)
-        return chosen + self._definitions(chosen, seen, for_terms + budget - used)
+        chosen += self._definitions(chosen, seen, for_terms + budget - used)
+        if total >= 30_000:  # more text distracts a small model, and slows it down
+            chosen += self._sections(chosen, seen, total - sum(len(h.text) for h in chosen))
+        return chosen
+
+    def _sections(self, chosen: list[Hit], seen: set[int], budget: int) -> list[Hit]:
+        """Complete the sections that most of the passages came from.
+
+        A section's rules lean on each other without saying so. One says what a
+        hidden creature is, and the next that you hear where it is.
+        """
+        counts: dict[tuple[int, str], int] = {}
+        for hit in chosen:
+            parts = hit.path.split(" > ")
+            for depth in range(2, len(parts) + 1):
+                key = (hit.book_id, " > ".join(parts[:depth]))
+                counts[key] = counts.get(key, 0) + 1
+        out: list[Hit] = []
+        for (book_id, path), count in sorted(counts.items(), key=lambda c: -c[1]):
+            if count < 3:
+                break
+            section = self.library.hits(self.library.section(book_id, path))
+            if sum(len(h.text) for h in section) > 15_000:
+                continue  # a whole chapter, not one subject
+            for hit in section:
+                if hit.id not in seen and len(hit.text) <= budget:
+                    seen.add(hit.id)
+                    budget -= len(hit.text)
+                    out.append(hit)
+        return out
 
     def _definitions(self, chosen: list[Hit], seen: set[int], budget: int) -> list[Hit]:
         """Define the terms the passages rely on.

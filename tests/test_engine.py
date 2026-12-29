@@ -9,6 +9,7 @@ from rules_rag.config import Settings
 from rules_rag.engine import Answer, Engine, Finder, Lookups, MissingRules, Turn
 from rules_rag.library import Library, normalize
 from rules_rag.models import ClaudeChat, Embedder, ModelError, chat_model
+from rules_rag.pdf import Book, Passage
 
 
 @pytest.fixture
@@ -361,3 +362,19 @@ def test_settings_from_an_older_version_still_load():
 
     (home() / "settings.json").write_text('{"ollama_think": "auto", "gone": 1}')
     assert Settings.load().ollama_think == "off"
+
+
+def test_a_section_most_passages_came_from_is_completed(library):
+    """The rule that settles a question may share no words with it."""
+    texts = {"Dark": "You can't see in gloom.", "Hidden": "A gloom target is hidden.",
+             "Aim": "Aim at gloom with a check.", "Hearing": "Noise gives away its square."}
+    passages = [
+        Passage(t, f"Book > SENSING > {t}", [t], text, 0, 0) for t, text in texts.items()
+    ]
+    library._store(library.books()[0].id, Book(passages, 1, 0, 0))
+    finder = Finder(library, None, [b.id for b in library.books()])
+    small = finder.find(["Dark", "Hidden", "Aim"], ["gloom"], 16_000)
+    large = finder.find(["Dark", "Hidden", "Aim"], ["gloom"], 60_000)
+    assert "Hearing" not in [h.title for h in small]
+    assert "Hearing" in [h.title for h in large]
+    assert len({h.id for h in large}) == len(large)

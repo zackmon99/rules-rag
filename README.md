@@ -60,7 +60,8 @@ rules search "opportunity attack"        # see what the search finds, without a 
 3. **Searches** the books in play for each rule by heading, by words and by meaning.
    Every rule gets its best passage before any gets a second, and the core rule stays in
    even when many supplements mention the same thing. Conditions and glossary terms that
-   those passages mention are looked up too.
+   those passages mention are looked up too. With Claude, a section that several
+   passages came from is sent whole, because its rules often depend on each other.
 4. **Looks again** for rules the passages refer to but don't include. This is on for
    Claude and off for local models, where it is slow (`rules set second_look on`).
 5. **Rules on it** from those passages, citing each one. A model that isn't thinking first
