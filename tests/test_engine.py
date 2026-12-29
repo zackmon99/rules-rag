@@ -52,6 +52,19 @@ def test_one_question_draws_on_several_books(library):
     assert answer.cited == [1] and answer.problems() == []
 
 
+def test_the_player_is_answered_in_their_own_words(library):
+    plan = Lookups(question="Can a toppled creature stand?", names=["Toppled"], searches=[])
+    model = FakeModel(plan)
+    engine = Engine(library, model, None)
+    list(engine.write(engine.prepare("I'm not toppled. Can I stand?", "Emberfall"), "Emberfall"))
+    assert model.asked[-1]["content"].endswith("Question: I'm not toppled. Can I stand?")
+    past = [Turn("What is toppled?", "On the ground.")]
+    answer = engine.prepare("Can it stand?", "Emberfall", history=past)
+    list(engine.write(answer, "Emberfall", past))
+    asked = model.asked[-1]["content"]
+    assert "Question: Can it stand?" in asked and "Can a toppled creature stand?" in asked
+
+
 def test_books_out_of_play_are_not_used(library):
     core = [b.id for b in library.books() if b.kind == "core"]
     answer = Engine(library, FakeModel(), None).prepare("rolling stance toppled", "Emberfall", core)
